@@ -1,10 +1,17 @@
 import { ReplaySubject, Subject } from 'rxjs'
 import type { RtpPacket } from 'werift'
-import { expect, it, vi } from 'vitest'
-import { StreamingSession } from 'ring-client-api/streaming/streaming-session'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { StreamingSession } from '../streaming/streaming-session.ts'
 import type * as CameraUtils from '@homebridge/camera-utils'
 
 type ProcessOptions = ConstructorParameters<typeof CameraUtils.FfmpegProcess>[0]
+
+const { created, stopped } = vi.hoisted(() => ({
+  created: vi.fn(),
+  stopped: vi.fn(),
+}))
+
+beforeEach(() => vi.clearAllMocks())
 
 vi.mock('@homebridge/camera-utils', async (importOriginal) => {
   const original = await importOriginal<typeof CameraUtils>()
@@ -15,10 +22,14 @@ vi.mock('@homebridge/camera-utils', async (importOriginal) => {
 
       constructor(options: ProcessOptions) {
         this.options = options
+        created()
       }
 
       writeStdin = vi.fn()
-      stop = vi.fn(() => this.options.exitCallback?.(null, 'SIGTERM'))
+      stop() {
+        stopped()
+        this.options.exitCallback?.(null, 'SIGTERM')
+      }
     },
   }
 })
@@ -72,13 +83,14 @@ it.each([true, false])(
         stopSignal.next()
       }
       await transcoding
+      expect(created).toHaveBeenCalledTimes(cancelBeforeAnswer ? 0 : 1)
       if (!cancelBeforeAnswer) {
         expect(session.onAudioRtp.observed).toBe(true)
         stopSignal.next()
-        await vi.waitFor(() => expect(onExit).toHaveBeenCalledTimes(1), {
-          timeout: 5000,
-        })
+        expect(stopped).toHaveBeenCalledTimes(1)
+        expect(onExit).toHaveBeenCalledTimes(1)
       } else {
+        expect(stopped).not.toHaveBeenCalled()
         expect(onExit).not.toHaveBeenCalled()
       }
       expect(session.onAudioRtp.observed).toBe(false)
