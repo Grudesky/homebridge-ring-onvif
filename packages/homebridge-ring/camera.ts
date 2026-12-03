@@ -8,6 +8,7 @@ import type { PlatformAccessory } from 'homebridge'
 import { TargetValueTimer } from './target-value-timer.ts'
 import { delay, logError, logInfo } from 'ring-client-api/util'
 import { firstValueFrom } from 'rxjs'
+import { cameraSessions } from './camera-sessions.ts'
 
 export class Camera extends BaseDataAccessory<RingCamera> {
   private inHomeDoorbellStatus: boolean | undefined
@@ -27,7 +28,13 @@ export class Camera extends BaseDataAccessory<RingCamera> {
     this.device = device
     this.accessory = accessory
     this.config = config
-    this.cameraSource = new CameraSource(this.device)
+    this.cameraSource = new CameraSource(
+      this.device,
+      config.onvif?.enabled &&
+        config.onvif.cameras.some((camera) => camera.cameraId === device.id)
+        ? cameraSessions(this.device)
+        : undefined,
+    )
 
     if (!hap.CameraController) {
       const error =

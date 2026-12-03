@@ -10,6 +10,53 @@
   "schema": {
     "type": "object",
     "properties": {
+      "onvif": {
+        "title": "Experimental ONVIF / RTSP output",
+        "type": "object",
+        "description": "Optional video-only H.264 and motion-event output. See ONVIF.md before enabling. Requires a separate password environment variable and assigned LAN addresses; Protect compatibility is experimental.",
+        "properties": {
+          "enabled": { "type": "boolean", "default": false },
+          "username": { "type": "string" },
+          "passwordEnv": { "type": "string", "default": "RING_ONVIF_PASSWORD" },
+          "discovery": { "type": "boolean", "default": false },
+          "cameras": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "cameraId",
+                "address",
+                "onvifPort",
+                "rtspPort",
+                "width",
+                "height",
+                "frameRate"
+              ],
+              "properties": {
+                "cameraId": { "type": "integer", "minimum": 1 },
+                "address": { "type": "string" },
+                "onvifPort": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 65535
+                },
+                "rtspPort": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 65535
+                },
+                "width": { "type": "integer", "minimum": 1, "maximum": 8192 },
+                "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
+                "frameRate": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8192
+                }
+              }
+            }
+          }
+        }
+      },
       "refreshToken": {
         "title": "Refresh Token",
         "type": "string",

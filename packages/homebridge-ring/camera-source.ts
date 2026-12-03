@@ -25,7 +25,7 @@ import {
 } from 'homebridge'
 import { logDebug, logError, logInfo } from 'ring-client-api/util'
 import { debounceTime, delay, take } from 'rxjs/operators'
-import { interval, merge, of, Subject } from 'rxjs'
+import { interval, merge, of, ReplaySubject, Subject, Subscription } from 'rxjs'
 import { readFile } from 'fs'
 import { promisify } from 'util'
 import { getFfmpegPath } from 'ring-client-api/ffmpeg'
@@ -38,6 +38,7 @@ import {
 } from 'werift'
 import type { StreamingSession } from 'ring-client-api/streaming/streaming-session'
 import path from 'node:path'
+import type { CameraSessions } from './camera-sessions.ts'
 
 const __dirname = new URL('.', import.meta.url).pathname,
   mediaDirectory = path.join(__dirname.replace(/\/lib\/?$/, ''), 'media'),
@@ -62,6 +63,10 @@ function getSessionConfig(srtpOptions: SrtpOptions) {
 }
 
 class StreamingSessionWrapper {
+  private readonly subscriptions = new Subscription()
+  private readonly stopped = new ReplaySubject<void>(1)
+  private closed = false
+  private readonly release
   audioSsrc = hap.CameraController.generateSynchronisationSource()
   videoSsrc = hap.CameraController.generateSynchronisationSource()
   audioSrtp = generateSrtpOptions()
@@ -80,11 +85,16 @@ class StreamingSessionWrapper {
     prepareStreamRequest: PrepareStreamRequest,
     ringCamera: RingCamera,
     start: number,
+    release = () => streamingSession.stop(),
   ) {
     this.streamingSession = streamingSession
     this.prepareStreamRequest = prepareStreamRequest
     this.ringCamera = ringCamera
     this.start = start
+    this.release = release
+    this.subscriptions.add(
+      streamingSession.onCallEnded.pipe(take(1)).subscribe(() => this.stop()),
+    )
 
     const {
         targetAddress,
@@ -106,7 +116,7 @@ class StreamingSessionWrapper {
       onReturnPacketReceived.next(null)
       return null
     })
-    streamingSession.addSubscriptions(
+    this.subscriptions.add(
       merge(of(true).pipe(delay(15000)), onReturnPacketReceived)
         .pipe(debounceTime(5000))
         .subscribe(() => {
@@ -115,13 +125,13 @@ class StreamingSessionWrapper {
               this.ringCamera.name
             } appears to be inactive. (${getDurationSeconds(start)}s)`,
           )
-          streamingSession.stop()
+          this.stop()
         }),
     )
 
     // Periodically send a blank RTCP packet to the HomeKit video port
     // Without this, HomeKit assumes the stream is dead after 30 second and sends a stop request
-    streamingSession.addSubscriptions(
+    this.subscriptions.add(
       interval(500).subscribe(() => {
         const senderInfo = new RtcpSenderInfo({
             ntpTimestamp: BigInt(0),
@@ -195,8 +205,9 @@ class StreamingSessionWrapper {
       videoSrtpSession = new SrtpSession(getSessionConfig(this.videoSrtp))
 
     // Set up packet forwarding for video stream
-    this.streamingSession.addSubscriptions(
-      this.streamingSession.onVideoRtp.subscribe(({ header, payload }) => {
+    this.subscriptions.add(
+      this.streamingSession.onVideoRtp.subscribe((packet) => {
+        const { header, payload } = RtpPacket.deSerialize(packet.serialize())
         header.ssrc = this.videoSsrc
         header.payloadType = request.video.pt
 
@@ -220,36 +231,39 @@ class StreamingSessionWrapper {
       }),
     )
 
-    const transcodingPromise = this.streamingSession.startTranscoding({
-      input: ['-vn'],
-      audio: [
-        '-acodec',
-        'libopus',
-        '-application',
-        'lowdelay',
-        '-frame_duration',
-        request.audio.packet_time.toString(),
-        '-flags',
-        '+global_header',
-        '-ar',
-        `${request.audio.sample_rate}k`,
-        '-b:a',
-        `${request.audio.max_bit_rate}k`,
-        '-bufsize',
-        `${request.audio.max_bit_rate * 4}k`,
-        '-ac',
-        `${request.audio.channel}`,
-        '-payload_type',
-        request.audio.pt,
-        '-ssrc',
-        this.audioSsrc,
-        '-f',
-        'rtp',
-        `rtp://127.0.0.1:${await this.transcodedAudioSplitter.portPromise}`,
-      ],
-      video: false,
-      output: [],
-    })
+    const transcodingPromise = this.streamingSession.startTranscoding(
+      {
+        input: ['-vn'],
+        audio: [
+          '-acodec',
+          'libopus',
+          '-application',
+          'lowdelay',
+          '-frame_duration',
+          request.audio.packet_time.toString(),
+          '-flags',
+          '+global_header',
+          '-ar',
+          `${request.audio.sample_rate}k`,
+          '-b:a',
+          `${request.audio.max_bit_rate}k`,
+          '-bufsize',
+          `${request.audio.max_bit_rate * 4}k`,
+          '-ac',
+          `${request.audio.channel}`,
+          '-payload_type',
+          request.audio.pt,
+          '-ssrc',
+          this.audioSsrc,
+          '-f',
+          'rtp',
+          `rtp://127.0.0.1:${await this.transcodedAudioSplitter.portPromise}`,
+        ],
+        video: false,
+        output: [],
+      },
+      { stopSignal: this.stopped, onExit: () => this.stop() },
+    )
 
     let cameraSpeakerActive = false
     // used to send return audio from HomeKit to Ring
@@ -306,7 +320,7 @@ class StreamingSessionWrapper {
         returnAudioSplitter: this.audioSplitter,
       })
 
-    this.streamingSession.onCallEnded.pipe(take(1)).subscribe(() => {
+    this.stopped.pipe(take(1)).subscribe(() => {
       returnAudioTranscoder.stop()
       returnAudioTranscodedSplitter.close()
     })
@@ -317,10 +331,17 @@ class StreamingSessionWrapper {
   }
 
   stop() {
+    if (this.closed) {
+      return
+    }
+    this.closed = true
+    this.stopped.next()
+    this.stopped.complete()
+    this.subscriptions.unsubscribe()
     this.audioSplitter.close()
     this.transcodedAudioSplitter.close()
     this.videoSplitter.close()
-    this.streamingSession.stop()
+    this.release()
   }
 }
 
@@ -329,9 +350,11 @@ export class CameraSource implements CameraStreamingDelegate {
   private sessions: { [sessionKey: string]: StreamingSessionWrapper } = {}
   private cachedSnapshot?: Buffer
   private ringCamera
+  private readonly sharedSessions
 
-  constructor(ringCamera: RingCamera) {
+  constructor(ringCamera: RingCamera, sharedSessions?: CameraSessions) {
     this.ringCamera = ringCamera
+    this.sharedSessions = sharedSessions
     this.controller = new hap.CameraController({
       cameraStreamCount: 10,
       delegate: this,
@@ -500,12 +523,18 @@ export class CameraSource implements CameraStreamingDelegate {
     logInfo(`Preparing Live Stream for ${this.ringCamera.name}`)
 
     try {
-      const liveCall = await this.ringCamera.startLiveCall(),
+      const lease = this.sharedSessions
+          ? await this.sharedSessions.acquire()
+          : undefined,
+        liveCall = lease
+          ? lease.session
+          : await this.ringCamera.startLiveCall(),
         session = new StreamingSessionWrapper(
           liveCall,
           request,
           this.ringCamera,
           start,
+          lease?.release,
         )
 
       this.sessions[request.sessionID] = session
@@ -531,6 +560,8 @@ export class CameraSource implements CameraStreamingDelegate {
         },
       })
     } catch (e: any) {
+      this.sessions[request.sessionID]?.stop()
+      delete this.sessions[request.sessionID]
       logError(
         `Failed to prepare stream for ${
           this.ringCamera.name
@@ -563,6 +594,8 @@ export class CameraSource implements CameraStreamingDelegate {
       try {
         await session.activate(request)
       } catch (e) {
+        session.stop()
+        delete this.sessions[sessionID]
         logError('Failed to activate stream')
         logError(e)
         callback(new Error('Failed to activate stream'))

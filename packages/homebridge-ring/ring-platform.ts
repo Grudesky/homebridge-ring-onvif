@@ -50,6 +50,7 @@ import { Thermostat } from './thermostat.ts'
 import { UnknownZWaveSwitchSwitch } from './unknown-zwave-switch.ts'
 import { Intercom } from './intercom.ts'
 import { Valve } from './valve.ts'
+import { OnvifBridge } from './onvif/bridge.ts'
 
 const ignoreHiddenDeviceTypes: string[] = [
   RingDeviceType.RingNetAdapter,
@@ -399,5 +400,21 @@ export class RingPlatform implements DynamicPlatformPlugin {
         })
       },
     )
+
+    if (config.onvif?.enabled) {
+      const bridge = new OnvifBridge(
+        config.onvif,
+        locations.flatMap((location) => location.cameras),
+        this.log,
+      )
+      this.api.on('shutdown', () => {
+        bridge
+          .close()
+          .catch((error: unknown) =>
+            this.log.error('ONVIF shutdown failed', error),
+          )
+      })
+      await bridge.start()
+    }
   }
 }
