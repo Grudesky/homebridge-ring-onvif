@@ -1,4 +1,29 @@
-# Ring
+# Homebridge Ring ONVIF
+
+Experimental fork of [dgreif/ring](https://github.com/dgreif/ring) adding an
+**opt-in ONVIF/RTSP output alongside HomeKit**, using the same authenticated
+Ring client. No Homebridge core changes, Docker or Linux VM are required.
+
+The initial implementation provides authenticated, video-only H.264 RTSP,
+ONVIF camera information, snapshots, optional discovery and PullPoint motion
+events. HomeKit and RTSP consumers share a reference-counted Ring video session.
+The output is disabled by default.
+
+**Not yet verified with physical Ring cameras or UniFi Protect.** Protocol tests
+and synthetic video decoding are not evidence of successful Protect adoption,
+reliable motion recording, two-camera identity handling or 4K support.
+This fork is not an official Ring/Ubiquiti integration or a separately
+Homebridge-verified plugin. Ring cloud access remains necessary.
+
+See the [setup, installation and limitations](packages/homebridge-ring/ONVIF.md)
+before using this experimental output. Do not install the GitHub repository
+directly through npm: it is a workspace and includes a modified API dependency.
+
+For an independent process alongside an unchanged Homebridge installation, see
+the [standalone trial and resource experiment](packages/homebridge-ring/STANDALONE.md).
+It uses its own Ring credentials and sessions; it does not piggyback on Homebridge.
+
+## Upstream Ring project
 
 This repo contains unofficial packages to enable interaction and automation with the majority of [Ring](https://ring.com/) products
 

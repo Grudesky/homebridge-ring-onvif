@@ -1,4 +1,5 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { PushReceiver } from '@eneris/push-receiver'
 import { RingApi } from '../api.ts'
 import { RingCamera } from '../ring-camera.ts'
 import { RingChime } from '../ring-chime.ts'
@@ -36,6 +37,48 @@ describe('RingApi device discovery from location endpoints', () => {
 
   afterEach(() => {
     api.disconnect()
+  })
+
+  it('destroys its push receiver on disconnect even if connecting finishes afterward', async () => {
+    let finishConnecting = () => {},
+      rejectReadiness = (_error: Error) => {},
+      connected = false
+    const ready = new Promise<void>((done) => {
+        finishConnecting = done
+      }),
+      readiness = new Promise<unknown>((_resolve, reject) => {
+        rejectReadiness = reject
+      }),
+      whenReady = vi
+        .spyOn(PushReceiver.prototype, 'whenReady', 'get')
+        .mockReturnValue(readiness),
+      connect = vi
+        .spyOn(PushReceiver.prototype, 'connect')
+        .mockImplementation(() =>
+          ready.then(() => {
+            connected = true
+          }),
+        ),
+      destroy = vi
+        .spyOn(PushReceiver.prototype, 'destroy')
+        .mockImplementation(() => {
+          connected = false
+          rejectReadiness(new Error('Client destroyed'))
+        })
+    try {
+      await api.getCameras()
+      expect(connect).toHaveBeenCalledOnce()
+      api.disconnect()
+      expect(destroy).toHaveBeenCalledOnce()
+      finishConnecting()
+      await new Promise((done) => setImmediate(done))
+      expect(connected).toBe(false)
+    } finally {
+      finishConnecting()
+      connect.mockRestore()
+      destroy.mockRestore()
+      whenReady.mockRestore()
+    }
   })
 
   it('builds locations with cameras, chimes, and intercoms from ring_devices', async () => {

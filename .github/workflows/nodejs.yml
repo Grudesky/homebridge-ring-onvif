@@ -46,10 +46,9 @@ jobs:
               # Installing from the registry is faster than restoring a pnpm store cache
               package-manager-cache: false
 
-      # Skip dependency install scripts: only ffmpeg-for-homebridge has one, and
-      # build, test, and lint don't need its binary
+      # Only allowlisted scripts run; the synthetic RTSP tests need FFmpeg.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile
 
       - name: Build, test, and lint
         run: pnpm run release:verify --continue=dependencies-successful

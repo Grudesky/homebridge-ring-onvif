@@ -4,7 +4,14 @@ import {
   reservePorts,
   RtpSplitter,
 } from '@homebridge/camera-utils'
-import { firstValueFrom, ReplaySubject, Subject } from 'rxjs'
+import {
+  firstValueFrom,
+  merge,
+  ReplaySubject,
+  Subject,
+  Subscription,
+  type Observable,
+} from 'rxjs'
 import type { WebrtcConnection } from './webrtc-connection.ts'
 import { getFfmpegPath } from '../ffmpeg.ts'
 import { logDebug, logError } from '../util.ts'
@@ -13,6 +20,18 @@ import { concatMap, map, mergeWith, take } from 'rxjs/operators'
 import { Subscribed } from '../subscribed.ts'
 
 type SpawnInput = string | number
+type SessionConnection = Pick<
+  WebrtcConnection,
+  | 'onAudioRtp'
+  | 'onVideoRtp'
+  | 'onCallAnswered'
+  | 'onCallEnded'
+  | 'onError'
+  | 'activateCameraSpeaker'
+  | 'sendAudioPacket'
+  | 'requestKeyFrame'
+  | 'stop'
+>
 export interface FfmpegOptions {
   input?: SpawnInput[]
   video?: SpawnInput[] | false
@@ -42,7 +61,7 @@ export class StreamingSession extends Subscribed {
   private readonly camera
   private connection
 
-  constructor(camera: RingCamera, connection: WebrtcConnection) {
+  constructor(camera: Pick<RingCamera, 'name'>, connection: SessionConnection) {
     super()
 
     this.camera = camera
@@ -50,7 +69,7 @@ export class StreamingSession extends Subscribed {
     this.bindToConnection(connection)
   }
 
-  private bindToConnection(connection: WebrtcConnection) {
+  private bindToConnection(connection: SessionConnection) {
     this.addSubscriptions(
       connection.onAudioRtp.subscribe(this.onAudioRtp),
       connection.onVideoRtp.subscribe(this.onVideoRtp),
@@ -97,25 +116,34 @@ export class StreamingSession extends Subscribed {
     )
   }
 
-  async startTranscoding(ffmpegOptions: FfmpegOptions) {
+  async startTranscoding(
+    ffmpegOptions: FfmpegOptions,
+    lifecycle?: { stopSignal: Observable<unknown>; onExit: () => void },
+  ) {
     if (this.hasEnded) {
       return
     }
 
-    const videoPort = await this.reservePort(1),
+    const stopSignal = lifecycle
+        ? merge(this.onCallEnded, lifecycle.stopSignal)
+        : this.onCallEnded,
+      videoPort = await this.reservePort(1),
       audioPort = await this.reservePort(1),
       transcodeVideoStream = ffmpegOptions.video !== false,
-      ringSdp = await Promise.race([
-        firstValueFrom(this.connection.onCallAnswered),
-        firstValueFrom(this.onCallEnded),
-      ])
+      ringSdp = await firstValueFrom(
+        merge(
+          this.connection.onCallAnswered,
+          stopSignal.pipe(map(() => undefined)),
+        ),
+      )
 
     if (!ringSdp) {
       logDebug('Call ended before answered')
       return
     }
 
-    const usingOpus = await this.isUsingOpus,
+    const forwarding = new Subscription(),
+      usingOpus = await this.isUsingOpus,
       ffmpegInputArguments = [
         '-hide_banner',
         '-protocol_whitelist',
@@ -141,7 +169,14 @@ export class StreamingSession extends Subscribed {
         ),
         ffmpegPath: getFfmpegPath(),
         stdoutCallback: ffmpegOptions.stdoutCallback,
-        exitCallback: () => this.callEnded(),
+        exitCallback: () => {
+          forwarding.unsubscribe()
+          if (lifecycle) {
+            lifecycle.onExit()
+          } else {
+            this.callEnded()
+          }
+        },
         logLabel: `From Ring (${this.camera.name})`,
         logger: {
           error: logError,
@@ -149,7 +184,7 @@ export class StreamingSession extends Subscribed {
         },
       })
 
-    this.addSubscriptions(
+    forwarding.add(
       this.onAudioRtp
         .pipe(
           concatMap((rtp) => {
@@ -162,7 +197,7 @@ export class StreamingSession extends Subscribed {
     )
 
     if (transcodeVideoStream) {
-      this.addSubscriptions(
+      forwarding.add(
         this.onVideoRtp
           .pipe(
             concatMap((rtp) => {
@@ -175,8 +210,12 @@ export class StreamingSession extends Subscribed {
       )
     }
 
-    this.onCallEnded.pipe(take(1)).subscribe(() => ff.stop())
-
+    forwarding.add(
+      stopSignal.pipe(take(1)).subscribe(() => {
+        forwarding.unsubscribe()
+        ff.stop()
+      }),
+    )
     ff.writeStdin(inputSdp)
 
     // Request a key frame now that ffmpeg is ready to receive
