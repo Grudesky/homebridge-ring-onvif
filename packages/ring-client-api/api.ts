@@ -18,7 +18,7 @@ import { PushNotificationAction, RingDeviceType } from './ring-types.ts'
 import type { AnyCameraData } from './ring-camera.ts'
 import { RingCamera } from './ring-camera.ts'
 import { RingChime } from './ring-chime.ts'
-import { combineLatest, EMPTY, merge, Subject } from 'rxjs'
+import { combineLatest, EMPTY, merge, Subject, Subscription } from 'rxjs'
 import {
   debounceTime,
   startWith,
@@ -252,7 +252,21 @@ export class RingApi extends Subscribed {
       sendToDevice = (id: number, notification: PushNotification) => {
         devicesById[id]?.processPushNotification(notification)
       },
-      onPushNotificationToken = new Subject<string>()
+      onPushNotificationToken = new Subject<string>(),
+      destroyReceiver = () => {
+        // The receiver rejects pending readiness when intentionally destroyed.
+        pushReceiver.whenReady.catch((error: unknown) => {
+          if (!(
+            error instanceof Error && error.message === 'Client destroyed'
+          )) {
+            logError(error)
+          }
+        })
+        pushReceiver.destroy()
+      },
+      receiverSubscription = new Subscription(destroyReceiver)
+
+    this.addSubscriptions(receiverSubscription)
 
     for (const camera of cameras) {
       devicesById[camera.id] = camera
@@ -313,6 +327,11 @@ export class RingApi extends Subscribed {
     } catch (e) {
       logError('Failed to connect push notification receiver')
       logError(e)
+    }
+
+    if (receiverSubscription.closed) {
+      destroyReceiver()
+      return
     }
 
     const startTime = Date.now()

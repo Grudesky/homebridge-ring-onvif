@@ -58,6 +58,7 @@
     "branding",
     "CHANGELOG.md",
     "ONVIF.md",
+    "STANDALONE.md",
     "config.schema.json",
     "lib",
     "media"

@@ -90,7 +90,6 @@ export interface OnvifCamera {
 
 export class OnvifServer {
   readonly uuid
-  readonly base
   readonly scopes
   private readonly server
   private readonly subscriptions = new Map<string, PullPoint>()
@@ -115,7 +114,6 @@ export class OnvifServer {
       .update(`homebridge-ring-onvif:${camera.id}`)
       .digest('hex')
     this.uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`
-    this.base = `http://${config.address}:${config.onvifPort}`
     this.scopes = `onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/name/${encodeURIComponent(camera.name)}`
     this.server = createServer((request, response) => {
       this.handle(request, response).catch((error: unknown) => {
@@ -136,6 +134,15 @@ export class OnvifServer {
       logError(`ONVIF listener error: ${error.message}`),
     )
     this.sweep = setInterval(() => this.expire(), 30_000).unref()
+  }
+
+  get base() {
+    const address = this.server.address(),
+      port =
+        address && typeof address !== 'string'
+          ? address.port
+          : this.config.onvifPort
+    return `http://${this.config.address}:${port}`
   }
 
   private expire() {

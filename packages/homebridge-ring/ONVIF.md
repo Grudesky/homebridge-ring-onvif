@@ -1,5 +1,8 @@
 # Experimental ONVIF / RTSP output
 
+Want to leave the existing Homebridge plugin untouched? See the
+[standalone CLI trial and synthetic resource comparison](STANDALONE.md).
+
 This fork extends **homebridge-ring**, not Homebridge core. It reuses the
 plugin's Ring login, camera objects, snapshots and motion notifications.
 Each configured camera exposes an ONVIF endpoint and an RTSP-over-TCP stream

@@ -19,6 +19,10 @@ See the [setup, installation and limitations](packages/homebridge-ring/ONVIF.md)
 before using this experimental output. Do not install the GitHub repository
 directly through npm: it is a workspace and includes a modified API dependency.
 
+For an independent process alongside an unchanged Homebridge installation, see
+the [standalone trial and resource experiment](packages/homebridge-ring/STANDALONE.md).
+It uses its own Ring credentials and sessions; it does not piggyback on Homebridge.
+
 ## Upstream Ring project
 
 This repo contains unofficial packages to enable interaction and automation with the majority of [Ring](https://ring.com/) products

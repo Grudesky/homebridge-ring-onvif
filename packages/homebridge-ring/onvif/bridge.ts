@@ -21,15 +21,18 @@ export class OnvifBridge {
   private readonly config
   private readonly cameras
   private readonly log
+  private readonly sessionsForCamera
 
   constructor(
     config: OnvifConfig,
     cameras: RingCamera[],
     log: { info(message: string): void; error(message: string): void },
+    sessionsForCamera = cameraSessions,
   ) {
     this.config = config
     this.cameras = cameras
     this.log = log
+    this.sessionsForCamera = sessionsForCamera
   }
 
   async start() {
@@ -64,7 +67,7 @@ export class OnvifBridge {
           auth = new CameraAuth(this.config.username, password),
           logError = (message: string) =>
             this.log.error(`ONVIF camera ${camera.id}: ${message}`),
-          sessions = cameraSessions(camera),
+          sessions = this.sessionsForCamera(camera),
           onvif = new OnvifServer(camera, config, auth, logError),
           rtsp = new RtspServer(sessions, auth, logError)
         this.services.push({ onvif, rtsp, sessions })
