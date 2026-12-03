@@ -2,6 +2,26 @@ import { ReplaySubject, Subject } from 'rxjs'
 import type { RtpPacket } from 'werift'
 import { expect, it, vi } from 'vitest'
 import { StreamingSession } from 'ring-client-api/streaming/streaming-session'
+import type * as CameraUtils from '@homebridge/camera-utils'
+
+type ProcessOptions = ConstructorParameters<typeof CameraUtils.FfmpegProcess>[0]
+
+vi.mock('@homebridge/camera-utils', async (importOriginal) => {
+  const original = await importOriginal<typeof CameraUtils>()
+  return {
+    ...original,
+    FfmpegProcess: class {
+      private readonly options: ProcessOptions
+
+      constructor(options: ProcessOptions) {
+        this.options = options
+      }
+
+      writeStdin = vi.fn()
+      stop = vi.fn(() => this.options.exitCallback?.(null, 'SIGTERM'))
+    },
+  }
+})
 
 it.each([true, false])(
   'stops HomeKit audio without ending shared Ring video (cancel before answer: %s)',
@@ -25,9 +45,7 @@ it.each([true, false])(
       onExit = vi.fn(),
       onEnded = vi.fn(),
       ended = session.onCallEnded.subscribe(onEnded)
-    if (cancelBeforeAnswer) {
-      stopSignal.next()
-    } else {
+    if (!cancelBeforeAnswer) {
       connection.onCallAnswered.next(
         [
           'v=0',
@@ -42,7 +60,7 @@ it.each([true, false])(
       )
     }
     try {
-      await session.startTranscoding(
+      const transcoding = session.startTranscoding(
         {
           video: false,
           audio: ['-acodec', 'copy'],
@@ -50,6 +68,10 @@ it.each([true, false])(
         },
         { stopSignal, onExit },
       )
+      if (cancelBeforeAnswer) {
+        stopSignal.next()
+      }
+      await transcoding
       if (!cancelBeforeAnswer) {
         expect(session.onAudioRtp.observed).toBe(true)
         stopSignal.next()
