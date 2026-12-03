@@ -9,6 +9,8 @@ import {
   RingRestClient,
 } from 'ring-client-api/rest-client'
 import { controlCenterDisplayName, getSystemId } from '../config.ts'
+import { networkInterfaces } from 'node:os'
+import { readCameraInventory } from './camera-inventory.ts'
 
 interface LoginRequest {
   email: string
@@ -29,8 +31,37 @@ class PluginUiServer extends HomebridgePluginUiServer {
 
     this.onRequest('/send-code', this.generateCode)
     this.onRequest('/token', this.generateToken)
+    this.onRequest('/onvif-cameras', this.getOnvifCameras)
 
     this.ready()
+  }
+
+  getOnvifCameras = async () => {
+    try {
+      if (!this.homebridgeStoragePath) {
+        throw new Error('Homebridge storage path is unavailable')
+      }
+      const inventory = await readCameraInventory(this.homebridgeStoragePath),
+        addresses = [
+          ...new Set(
+            Object.values(networkInterfaces()).flatMap(
+              (entries) =>
+                entries
+                  ?.filter(
+                    (entry) => entry.family === 'IPv4' && !entry.internal,
+                  )
+                  .map((entry) => entry.address) || [],
+            ),
+          ),
+        ]
+      return { ...inventory, addresses }
+    } catch (error: unknown) {
+      console.error('Unable to load ONVIF camera settings', error)
+      throw new RequestError(
+        'Camera list unavailable. Start or restart Homebridge with this fork, then retry.',
+        error,
+      )
+    }
   }
 
   generateCode = async ({ email, password }: LoginRequest) => {

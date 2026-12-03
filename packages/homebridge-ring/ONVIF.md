@@ -106,7 +106,35 @@ network MAC. Two-camera adoption on one Mac is unverified. Do not assume IP
 aliases alone solve it; distinct network interfaces or a different hosting
 arrangement may be needed after testing.
 
-## Configuration
+## Select cameras in Homebridge UI
+
+After installing this fork, restart Homebridge once so it can publish its
+camera list. Open the Ring plugin settings and click **ONVIF camera settings**.
+The list shows each camera's name, location and Ring ID. Check **Also expose
+... via ONVIF** only for the cameras you want to export; all other cameras
+retain their existing HomeKit behavior.
+
+Enable experimental output, set the bridge username and password environment
+variable name, and fill in each selected camera's assigned server address,
+listener ports and actual H.264 stream dimensions/frame rate. Ports are
+suggested automatically; addresses and stream format require confirmation.
+The picker does not provision network interfaces or inspect/transcode video.
+Duplicate listener endpoints are rejected.
+
+Click **Apply to configuration**, then **Save** in Homebridge UI and restart
+Homebridge to activate. Applying alone does not save to disk or alter running
+camera services. **Back to plugin settings** asks before discarding unapplied
+changes. Existing settings and selected cameras missing from the latest list
+are retained until explicitly unchecked.
+
+The list comes from the running plugin's most recent successful Ring startup;
+restart Homebridge to refresh it after adding/removing cameras or changing
+accounts/locations. A missing list has an explicit error and Retry button.
+No second Ring login or live video is started to populate the picker. The
+local `.ring-camera-inventory.json` cache contains only camera names, IDs,
+locations and its update time, not credentials or footage. Do not share it.
+
+## JSON configuration
 
 Add `onvif` to your existing Ring platform. Leave its existing `refreshToken`
 and other settings intact. Camera IDs are the numeric Ring camera IDs, not
@@ -138,8 +166,8 @@ replaced with the Mac's assigned LAN address:
 }
 ```
 
-Use the JSON editor if your Homebridge UI does not display the experimental
-configuration block. ONVIF camera selection is independent of HomeKit's
+The JSON editor remains available for advanced configuration. ONVIF camera
+selection is independent of HomeKit's
 `hideDeviceIds` / `onlyDeviceTypes`: only explicitly listed numeric IDs are
 exported. Keep `disableLogs` off during a trial so errors are visible.
 

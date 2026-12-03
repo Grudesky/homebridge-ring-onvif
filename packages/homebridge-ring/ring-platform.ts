@@ -51,6 +51,7 @@ import { UnknownZWaveSwitchSwitch } from './unknown-zwave-switch.ts'
 import { Intercom } from './intercom.ts'
 import { Valve } from './valve.ts'
 import { OnvifBridge } from './onvif/bridge.ts'
+import { writeCameraInventory } from './homebridge-ui/camera-inventory.ts'
 
 const ignoreHiddenDeviceTypes: string[] = [
   RingDeviceType.RingNetAdapter,
@@ -220,6 +221,14 @@ export class RingPlatform implements DynamicPlatformPlugin {
       platformAccessories: PlatformAccessory[] = [],
       externalAccessories: PlatformAccessory[] = [],
       activeAccessoryIds: string[] = []
+
+    await writeCameraInventory(api.user.storagePath(), locations).catch(
+      (error: unknown) =>
+        this.log.error(
+          'Unable to publish the ONVIF settings camera list',
+          error,
+        ),
+    )
 
     logInfo('Found the following locations:')
 

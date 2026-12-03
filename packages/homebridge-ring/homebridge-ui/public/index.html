@@ -11,10 +11,378 @@
   Link Ring Account
 </h4>
 
+<button
+  id="ring-onvif-open"
+  class="btn btn-outline-primary my-3"
+  style="display: none"
+>
+  ONVIF camera settings
+</button>
+
+<section
+  id="ring-onvif-panel"
+  style="display: none"
+  aria-labelledby="ring-onvif-heading"
+>
+  <h4 id="ring-onvif-heading">Experimental ONVIF output</h4>
+  <p>
+    Select cameras to also expose to Protect. Existing HomeKit settings are
+    unchanged.
+  </p>
+  <p class="small">
+    Video only, H.264. Multiple cameras may require separate IP/MAC identities.
+    Ring can suppress motion notifications during streaming; reliable Protect
+    recording is not yet verified.
+  </p>
+  <p id="ring-onvif-status" role="status" aria-live="polite"></p>
+  <button
+    id="ring-onvif-retry"
+    type="button"
+    class="btn btn-outline-primary mb-3"
+    hidden
+  >
+    Retry camera list
+  </button>
+  <form id="ring-onvif-form" hidden>
+    <label class="d-block mb-3">
+      <input id="ring-onvif-enabled" type="checkbox" />
+      Enable experimental ONVIF output
+    </label>
+    <div class="form-group">
+      <label for="ring-onvif-username">Bridge username</label>
+      <input
+        id="ring-onvif-username"
+        class="form-control"
+        required
+        pattern="[A-Za-z0-9_.\-]{1,64}"
+        maxlength="64"
+      />
+    </div>
+    <div class="form-group">
+      <label for="ring-onvif-password-env">Password environment variable</label>
+      <input
+        id="ring-onvif-password-env"
+        class="form-control"
+        required
+        pattern="[A-Za-z_][A-Za-z0-9_]*"
+      />
+      <small
+        >Set a separate password of at least 16 characters in the Homebridge
+        service environment, not here. Never use your Ring password.</small
+      >
+    </div>
+    <label class="d-block mb-3">
+      <input id="ring-onvif-discovery" type="checkbox" />
+      Enable LAN discovery (WS-Discovery)
+    </label>
+    <p class="small">
+      Addresses must belong to this server. Dimensions and frame rate describe
+      the actual Ring H.264 stream; they do not change its quality.
+    </p>
+    <div id="ring-onvif-cameras"></div>
+    <button id="ring-onvif-apply" type="submit" class="btn btn-primary mb-2">
+      Apply to configuration
+    </button>
+  </form>
+  <button id="ring-onvif-back" type="button" class="btn btn-link mb-3">
+    Back to plugin settings
+  </button>
+</section>
+
+<style>
+  #ring-onvif-panel {
+    max-width: 48rem;
+    overflow-wrap: anywhere;
+  }
+  .ring-onvif-camera {
+    border: 1px solid #8886;
+    border-radius: 0.25rem;
+    padding: 1rem;
+    margin-bottom: 1rem;
+  }
+  .ring-onvif-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 0.75rem;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    margin: 0.75rem 0 0;
+  }
+  .ring-onvif-fields[hidden] {
+    display: none;
+  }
+  .ring-onvif-fields label {
+    display: block;
+    min-width: 0;
+    margin: 0;
+  }
+  .ring-onvif-fields input,
+  .ring-onvif-fields select {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+</style>
+
 <script type="module">
   const { homebridge } = window
   const newTokenButton = document.getElementById('ring-new-token')
   const linkAccountHeader = document.getElementById('ring-link-account-header')
+  const onvifOpen = document.getElementById('ring-onvif-open')
+  const onvifPanel = document.getElementById('ring-onvif-panel')
+  const onvifForm = document.getElementById('ring-onvif-form')
+  const onvifStatus = document.getElementById('ring-onvif-status')
+  const onvifRetry = document.getElementById('ring-onvif-retry')
+  const onvifRows = document.getElementById('ring-onvif-cameras')
+  const onvifEnabled = document.getElementById('ring-onvif-enabled')
+  const onvifUsername = document.getElementById('ring-onvif-username')
+  const onvifPasswordEnv = document.getElementById('ring-onvif-password-env')
+  const onvifDiscovery = document.getElementById('ring-onvif-discovery')
+  const onvifApply = document.getElementById('ring-onvif-apply')
+  let onvifAddresses = []
+  let onvifLoading = false
+  let onvifApplying = false
+  let onvifDirty = false
+  let cameraRows = []
+
+  onvifOpen.addEventListener('click', openOnvifSettings)
+  onvifRetry.addEventListener('click', loadOnvifCameras)
+  document.getElementById('ring-onvif-back').addEventListener('click', () => {
+    if (onvifLoading || onvifApplying) return
+    if (onvifDirty && !window.confirm('Discard unapplied ONVIF changes?'))
+      return
+    onvifDirty = false
+    showStandardForm()
+  })
+  onvifForm.addEventListener('input', () => {
+    onvifDirty = true
+  })
+  onvifForm.addEventListener('change', () => {
+    onvifDirty = true
+  })
+  onvifForm.addEventListener('submit', applyOnvifSettings)
+
+  async function openOnvifSettings() {
+    homebridge.hideSchemaForm()
+    homebridge.endForm()
+    newTokenButton.style.display = 'none'
+    onvifOpen.style.display = 'none'
+    onvifPanel.style.display = 'block'
+    await loadOnvifCameras()
+  }
+
+  async function loadOnvifCameras() {
+    if (onvifLoading) return
+    onvifLoading = true
+    onvifRetry.hidden = true
+    onvifForm.hidden = true
+    onvifStatus.textContent = 'Loading cameras from Homebridge...'
+    try {
+      const [inventory, [config]] = await Promise.all([
+        homebridge.request('/onvif-cameras'),
+        homebridge.getPluginConfig(),
+      ])
+      onvifAddresses = inventory.addresses
+      const saved = config?.onvif || {}
+      onvifEnabled.checked = saved.enabled === true
+      onvifUsername.value = saved.username ?? 'protect'
+      onvifPasswordEnv.value = saved.passwordEnv ?? 'RING_ONVIF_PASSWORD'
+      onvifDiscovery.checked = saved.discovery === true
+      const cameras = [...inventory.cameras]
+      for (const previous of saved.cameras || []) {
+        if (!cameras.some((camera) => camera.cameraId === previous.cameraId)) {
+          cameras.push({
+            cameraId: previous.cameraId,
+            name: `Camera ${previous.cameraId}`,
+            location:
+              'Not in latest camera list; retained until you uncheck it',
+          })
+        }
+      }
+      onvifRows.replaceChildren()
+      cameraRows = []
+      const usedPorts = new Set(
+        (saved.cameras || []).flatMap((camera) => [
+          camera.onvifPort,
+          camera.rtspPort,
+        ]),
+      )
+      function nextPort(start) {
+        while (usedPorts.has(start) && start <= 65535) start++
+        usedPorts.add(start)
+        return start
+      }
+      for (const camera of cameras) {
+        const previous = saved.cameras?.find(
+          (entry) => entry.cameraId === camera.cameraId,
+        )
+        const card = document.createElement('div')
+        card.className = 'ring-onvif-camera'
+        const label = document.createElement('label')
+        const selected = document.createElement('input')
+        selected.type = 'checkbox'
+        selected.checked = Boolean(previous)
+        label.append(
+          selected,
+          document.createTextNode(` Also expose ${camera.name} via ONVIF`),
+        )
+        const details = document.createElement('p')
+        details.className = 'small'
+        details.textContent = `${camera.location} - Ring ID ${camera.cameraId}`
+        const fields = document.createElement('fieldset')
+        fields.className = 'ring-onvif-fields'
+        fields.disabled = !selected.checked
+        fields.hidden = !selected.checked
+        const controls = {}
+        const values = previous || {
+          address: '',
+          onvifPort: nextPort(8000),
+          rtspPort: nextPort(8554),
+          width: '',
+          height: '',
+          frameRate: '',
+        }
+        for (const [key, title] of [
+          ['address', 'Server LAN address'],
+          ['onvifPort', 'ONVIF port'],
+          ['rtspPort', 'RTSP port'],
+          ['width', 'Stream width'],
+          ['height', 'Stream height'],
+          ['frameRate', 'Frames per second'],
+        ]) {
+          const fieldLabel = document.createElement('label')
+          fieldLabel.textContent = title
+          const input = document.createElement(
+            key === 'address' ? 'select' : 'input',
+          )
+          input.className = 'form-control'
+          input.required = true
+          if (key === 'address') {
+            input.append(new Option('Choose an assigned LAN address', ''))
+            for (const address of onvifAddresses)
+              input.append(new Option(address, address))
+            if (values.address && !onvifAddresses.includes(values.address)) {
+              input.append(
+                new Option(
+                  `${values.address} (not currently assigned)`,
+                  values.address,
+                ),
+              )
+            }
+          } else {
+            input.type = 'number'
+            input.min = key.endsWith('Port') ? '1024' : '1'
+            input.max = key.endsWith('Port') ? '65535' : '8192'
+            input.step = '1'
+          }
+          input.value = String(values[key])
+          controls[key] = input
+          fieldLabel.append(input)
+          fields.append(fieldLabel)
+        }
+        selected.addEventListener('change', () => {
+          fields.disabled = !selected.checked
+          fields.hidden = !selected.checked
+        })
+        card.append(label, details, fields)
+        onvifRows.append(card)
+        cameraRows.push({
+          cameraId: camera.cameraId,
+          previous,
+          selected,
+          controls,
+        })
+      }
+      onvifStatus.textContent = `${inventory.cameras.length} cameras loaded from Homebridge at ${new Date(inventory.updatedAt).toLocaleString()}. Restart Homebridge to refresh this list.`
+      onvifForm.hidden = false
+      onvifDirty = false
+    } catch (error) {
+      onvifStatus.textContent = `Unable to load cameras: ${error.message}`
+      onvifRetry.hidden = false
+      homebridge.toast.error(error.message, 'ONVIF settings')
+    } finally {
+      onvifLoading = false
+    }
+  }
+
+  async function applyOnvifSettings(event) {
+    event.preventDefault()
+    if (onvifApplying) return
+    if (!onvifForm.reportValidity()) return
+    const cameras = []
+    const endpoints = new Set()
+    for (const row of cameraRows.filter((entry) => entry.selected.checked)) {
+      const address = row.controls.address.value
+      if (!onvifAddresses.includes(address)) {
+        homebridge.toast.error(
+          `Camera ${row.cameraId}: choose an address currently assigned to this server.`,
+        )
+        return
+      }
+      const camera = { ...row.previous, cameraId: row.cameraId, address }
+      for (const key of [
+        'onvifPort',
+        'rtspPort',
+        'width',
+        'height',
+        'frameRate',
+      ]) {
+        camera[key] = Number(row.controls[key].value)
+      }
+      for (const port of [camera.onvifPort, camera.rtspPort]) {
+        const endpoint = `${address}:${port}`
+        if (endpoints.has(endpoint)) {
+          homebridge.toast.error(
+            `Each listener must have a unique address and port: ${endpoint}`,
+          )
+          return
+        }
+        endpoints.add(endpoint)
+      }
+      cameras.push(camera)
+    }
+    if (onvifEnabled.checked && !cameras.length) {
+      homebridge.toast.error(
+        'Select at least one camera, or disable ONVIF output.',
+      )
+      return
+    }
+    onvifApplying = true
+    onvifApply.disabled = true
+    onvifForm.inert = true
+    try {
+      const [latest, ...others] = await homebridge.getPluginConfig()
+      await homebridge.updatePluginConfig([
+        {
+          ...latest,
+          onvif: {
+            ...latest?.onvif,
+            enabled: onvifEnabled.checked,
+            username: onvifUsername.value,
+            passwordEnv: onvifPasswordEnv.value,
+            discovery: onvifDiscovery.checked,
+            cameras,
+          },
+        },
+        ...others,
+      ])
+      onvifDirty = false
+      onvifStatus.textContent =
+        'Applied to the configuration editor. Click Save in Homebridge UI, then restart Homebridge to activate. No running camera settings were changed yet.'
+      homebridge.toast.success(
+        'Click Save in Homebridge UI, then restart Homebridge.',
+        'ONVIF settings applied',
+      )
+    } catch (error) {
+      onvifStatus.textContent = `Unable to apply settings: ${error.message}`
+      homebridge.toast.error(error.message, 'ONVIF settings')
+    } finally {
+      onvifApplying = false
+      onvifApply.disabled = false
+      onvifForm.inert = false
+    }
+  }
 
   if (!newTokenButton) {
     homebridge.toast.error('no ring-new-token element found!')
@@ -63,6 +431,8 @@
   function showStandardForm() {
     newTokenButton?.style.setProperty('display', 'block')
     linkAccountHeader?.style.setProperty('display', 'none')
+    onvifPanel.style.display = 'none'
+    onvifOpen.style.display = 'block'
     homebridge.showSchemaForm()
   }
 
@@ -70,6 +440,8 @@
     // Hide the standard form
     newTokenButton?.style.setProperty('display', 'none')
     linkAccountHeader?.style.setProperty('display', 'block')
+    onvifPanel.style.display = 'none'
+    onvifOpen.style.display = 'none'
     homebridge.hideSchemaForm()
 
     // Create a new login form
