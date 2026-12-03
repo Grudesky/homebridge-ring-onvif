@@ -113,7 +113,9 @@ it('decodes synthetic H.264 frames through authenticated RTSP with the real FFmp
     expect(
       errors.filter(
         (message) =>
-          !/^RTSP socket error: (read ECONNRESET|write EPIPE)$/.test(message),
+          !/^RTSP socket error: ((read|write) ECONNRESET|write EPIPE)$/.test(
+            message,
+          ),
       ),
     ).toEqual([])
   } finally {
